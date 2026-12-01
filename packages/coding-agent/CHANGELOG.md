@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Windows release smoke tests failing when temporary daemon files remain briefly locked after shutdown.
+
 ## [19.4.0] - 2026-11-30
 
 ### Breaking Changes
