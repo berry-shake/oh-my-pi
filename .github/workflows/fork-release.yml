@@ -46,28 +46,20 @@ jobs:
          matrix:
             include:
                - target_id: linux-x64
-                 native_targets: linux-x64-baseline linux-x64-modern
                  binary_path: packages/coding-agent/binaries/omp-linux-x64
                - target_id: linux-musl-x64
-                 native_targets: linux-musl-x64-baseline
                  binary_path: packages/coding-agent/binaries/omp-linux-musl-x64
                - target_id: linux-arm64
-                 native_targets: linux-arm64
                  binary_path: packages/coding-agent/binaries/omp-linux-arm64
                - target_id: linux-musl-arm64
-                 native_targets: linux-musl-arm64
                  binary_path: packages/coding-agent/binaries/omp-linux-musl-arm64
                - target_id: win32-x64
-                 native_targets: win32-x64-baseline
                  binary_path: packages/coding-agent/binaries/omp-windows-x64.exe
                - target_id: win32-arm64
-                 native_targets: win32-arm64
                  binary_path: packages/coding-agent/binaries/omp-windows-arm64.exe
                - target_id: darwin-x64
-                 native_targets: darwin-x64-baseline
                  binary_path: packages/coding-agent/binaries/omp-darwin-x64
                - target_id: darwin-arm64
-                 native_targets: darwin-arm64
                  binary_path: packages/coding-agent/binaries/omp-darwin-arm64
       runs-on: ubuntu-22.04
       timeout-minutes: 240
@@ -88,12 +80,11 @@ jobs:
          - name: Build native addon
            env:
               OMP_BAZEL_RC: ${{ steps.bazel.outputs.rc }}
-              NATIVE_TARGETS: ${{ matrix.native_targets }}
+              NATIVE_TARGET: ${{ matrix.target_id }}
            run: |
               set -euo pipefail
               if [ "$(ulimit -Sn)" != unlimited ] && [ "$(ulimit -Sn)" -lt 65536 ]; then ulimit -Sn 65536 || true; fi
-              read -r -a targets <<< "$NATIVE_TARGETS"
-              bun scripts/bazel-natives.ts "${targets[@]}" --dest packages/natives/native
+              bun scripts/bazel-natives.ts "$NATIVE_TARGET" --dest packages/natives/native
          - name: Install Mach-O inspection tool
            if: matrix.target_id == 'darwin-arm64'
            run: sudo apt-get update && sudo apt-get install --no-install-recommends -y llvm
