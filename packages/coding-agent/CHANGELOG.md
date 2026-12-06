@@ -5,6 +5,8 @@
 ### Fixed
 
 - Fixed Windows release smoke tests failing when temporary daemon files remain briefly locked after shutdown.
+- Kept recent prompts and substring search available while a damaged history index is waiting for repair.
+
 ## [19.4.6] - 2026-12-06
 
 ### Fixed
