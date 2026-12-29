@@ -79,6 +79,24 @@ function textPdf(text: string): Uint8Array {
 	return Buffer.from(document);
 }
 
+it.skipIf(notDarwin)(
+	"stops the macOS appearance observer immediately after startup without hanging",
+	async () => {
+		// Run outside the test process so a blocked native join cannot stall the suite.
+		const script = `
+import { MacAppearanceObserver } from ${JSON.stringify(addonUrl)};
+for (let i = 0; i < 20; i++) {
+	const observer = MacAppearanceObserver.start(() => {});
+	observer.stop();
+}
+console.log("stopped");
+`;
+		const { stdout, stderr, exitCode } = await evalScript(script, { killAfterMs: 8_000 });
+		expect({ exitCode, stdout: stdout.trim(), stderr }).toMatchObject({ exitCode: 0, stdout: "stopped" });
+	},
+	10_000,
+);
+
 describe("macOS spelling", () => {
 	it("reports platform capability and uses UTF-16 ranges", async () => {
 		const nonsense = "qzxvplmokn";

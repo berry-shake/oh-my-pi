@@ -35,7 +35,6 @@ mod platform {
 	use std::{
 		ffi::{CStr, CString, c_char, c_void},
 		ptr,
-		sync::Arc,
 		thread::{self, JoinHandle},
 	};
 
@@ -211,10 +210,13 @@ mod platform {
 
 	/// Shared context for the notification callback and the poll timer.
 	struct CallbackCtx {
-		tsfn: ThreadsafeFunction<MacOSAppearance>,
+		tsfn:  ThreadsafeFunction<MacOSAppearance>,
+		/// Hand off the run loop only from its first timer callback. A stop
+		/// issued before CFRunLoopRun starts would be lost.
+		ready: Mutex<Option<flume::Sender<SendableRunLoop>>>,
 		/// Last reported appearance — used for dedup so we never fire twice
 		/// for the same value (notification + timer can race).
-		last: Mutex<Option<MacOSAppearance>>,
+		last:  Mutex<Option<MacOSAppearance>>,
 	}
 
 	impl CallbackCtx {
@@ -269,6 +271,10 @@ mod platform {
 		// `ObserverInner::start` and points at the same leaked `CallbackCtx` as
 		// the notification observer.
 		let ctx = unsafe { &*(info as *const CallbackCtx) };
+		if let Some(ready) = ctx.ready.lock().take() {
+			// SAFETY: this callback runs on the observer's active run loop.
+			let _ = ready.send(SendableRunLoop(unsafe { CFRunLoopGetCurrent() }));
+		}
 		ctx.report_if_changed();
 	}
 
@@ -277,17 +283,13 @@ mod platform {
 
 	/// Internal state for a running observer.
 	pub struct ObserverInner {
-		run_loop: Arc<Mutex<Option<SendableRunLoop>>>,
+		run_loop: Option<SendableRunLoop>,
 		thread:   Option<JoinHandle<()>>,
 	}
 
 	impl ObserverInner {
 		pub fn start(tsfn: ThreadsafeFunction<MacOSAppearance>) -> Self {
-			let run_loop: Arc<Mutex<Option<SendableRunLoop>>> = Arc::new(Mutex::new(None));
-			let rl_clone = run_loop.clone();
-
-			// Signal that the background thread has stored its `CFRunLoopRef`.
-			let (tx, rx) = flume::bounded::<()>(1);
+			let (tx, rx) = flume::bounded(1);
 
 			let handle = thread::spawn(move || {
 				// SAFETY: All CoreFoundation objects created or copied here are
@@ -298,10 +300,11 @@ mod platform {
 				// exactly once.
 				unsafe {
 					let rl = CFRunLoopGetCurrent();
-					*rl_clone.lock() = Some(SendableRunLoop(rl));
-					let _ = tx.send(());
-
-					let ctx = Box::new(CallbackCtx { tsfn, last: Mutex::new(None) });
+					let ctx = Box::new(CallbackCtx {
+						tsfn,
+						ready: Mutex::new(Some(tx)),
+						last: Mutex::new(None),
+					});
 					let ctx_ptr = Box::into_raw(ctx);
 
 					// -- Register for distributed notification ---------------
@@ -338,7 +341,7 @@ mod platform {
 					};
 					let timer = CFRunLoopTimerCreate(
 						ptr::null(),
-						CFAbsoluteTimeGetCurrent() + POLL_INTERVAL_SECS,
+						CFAbsoluteTimeGetCurrent(),
 						POLL_INTERVAL_SECS,
 						0,
 						0,
@@ -347,10 +350,8 @@ mod platform {
 					);
 					CFRunLoopAddTimer(rl, timer, kCFRunLoopDefaultMode);
 
-					// Report initial appearance immediately.
-					(*ctx_ptr).report_if_changed();
-
-					// Block until `CFRunLoopStop()` is called from `stop()`.
+					// The immediate first tick signals readiness and reports the
+					// initial appearance.
 					CFRunLoopRun();
 
 					// -- Cleanup ---------------------------------------------
@@ -361,18 +362,12 @@ mod platform {
 				}
 			});
 
-			// Wait until the background thread stores its run loop pointer before
-			// returning, so `stop()` can always reach a live run loop when the
-			// observer exists.
-			rx.recv()
-				.expect("observer startup channel stays alive until run loop is stored");
-
-			Self { run_loop, thread: Some(handle) }
+			let run_loop = rx.recv().expect("appearance observer entered its run loop");
+			Self { run_loop: Some(run_loop), thread: Some(handle) }
 		}
 
 		pub fn stop(&mut self) {
-			let rl = self.run_loop.lock().take();
-			if let Some(rl) = rl {
+			if let Some(rl) = self.run_loop.take() {
 				// SAFETY: `rl.0` came from `CFRunLoopGetCurrent` on the observer
 				// thread and is only used here to stop that run loop, which
 				// Apple documents as thread-safe.

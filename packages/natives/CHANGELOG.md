@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a macOS hang when closing the terminal immediately after the appearance observer starts.
+
 ## [19.8.16] - 2026-12-29
 
 ### Added
